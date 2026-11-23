@@ -67,45 +67,66 @@ async function notificationsEnAttente() {
   }
 }
 
-// Rappel à 20 h, deux jours avant chaque match (le mardi pour les matchs du jeudi).
+// Sondages et rappels automatiques, toujours à 20 h (heure de Paris) :
+//  - sondage 4 jours avant le match (dimanche pour un jeudi, vendredi pour un mardi),
+//  - rappel 2 jours avant, seulement pour ceux qui n'ont pas répondu.
+// Olivier ou Arnaud peuvent choisir d'autres dates pour un match (vacances…).
+// Si une date est passée sans envoi (match ajouté tard), l'envoi se fait au passage suivant.
 const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
-async function rappels() {
+const jourDe = (iso) => JOURS[new Date(`${iso}T12:00:00Z`).getUTCDay()];
+
+async function automatismes() {
   const p = heureDeParis();
-  if (p.heure < 20) return;
-  const cible2j = plusJours(p.date, 2);
+  const estDu = (iso) => p.date > iso || (p.date === iso && p.heure >= 20);
   const saison = (await db.ref('saison').get()).val() || {};
   const nous = (saison.meta && saison.meta.equipe) || 'Les Abers';
   const matchs = [];
   const journees = saison.journees || [];
   Object.keys(journees).forEach((k) => {
     const r = Object.values(journees[k].rencontres || {}).find((x) => x.dom === nous || x.ext === nous);
-    if (r && journees[k].date === cible2j) matchs.push({ id: k, titre: `${r.dom} – ${r.ext}`, amical: false });
+    if (r) matchs.push({ id: k, date: journees[k].date, titre: `${r.dom} – ${r.ext}`, lieu: r.dom === nous ? 'domicile' : 'extérieur', amical: false });
   });
   const amicaux = (await db.ref('amicaux').get()).val() || {};
   Object.entries(amicaux).forEach(([id, a]) => {
-    if (a && a.date === cible2j) matchs.push({ id, titre: a.domicile ? `${nous} – ${a.adversaire}` : `${a.adversaire} – ${nous}`, amical: true });
+    if (a && a.date) matchs.push({ id, date: a.date, titre: a.domicile ? `${nous} – ${a.adversaire}` : `${a.adversaire} – ${nous}`, lieu: a.domicile ? 'domicile' : 'extérieur', amical: true });
   });
-  if (!matchs.length) return;
+  const aVenir = matchs.filter((m) => m.date >= p.date);
+  if (!aVenir.length) return;
+  const infos = (await db.ref('matchs').get()).val() || {};
   const joueurs = (await db.ref('joueurs').get()).val() || {};
-  const jour = JOURS[new Date(`${cible2j}T12:00:00Z`).getUTCDay()];
-  for (const m of matchs) {
-    if ((await db.ref(`rappels/${m.id}`).get()).exists()) continue;
-    if ((await db.ref(`matchs/${m.id}/annule`).get()).val() === true) continue;
-    const rep = (await db.ref(`reponses/${m.id}`).get()).val() || {};
-    const cible = {};
-    Object.keys(joueurs).forEach((j) => { if (!rep[j] || rep[j].dispo === undefined) cible[j] = true; });
-    if (Object.keys(cible).length) {
-      const nb = await envoyer(`Rappel : ${m.amical ? 'match amical' : 'match'} ${jour}`, `Tu n'as pas encore répondu pour ${m.titre}. ${m.amical ? 'Dispo ? (+1 possible)' : 'Dispo ? Tu restes manger ?'}`, cible);
-      console.log(`Rappel envoyé à ${nb} appareil(s) pour ${m.titre}.`);
+
+  for (const m of aVenir) {
+    const info = infos[m.id] || {};
+    if (info.annule) continue;
+    const quand = `${jourDe(m.date)} ${Number(m.date.slice(8, 10))}/${m.date.slice(5, 7)}`;
+
+    // 1. Le sondage
+    if (!info.sondageOuvert && estDu(info.dateSondage || plusJours(m.date, -4))) {
+      const nb = await envoyer(`${m.amical ? 'Match amical' : 'Sondage'} : ${quand}`,
+        `${m.titre} (${m.lieu}). ${m.amical ? 'Tu es dispo ? (+1 possible)' : 'Tu es dispo ? Tu restes manger ?'}`);
+      await db.ref(`matchs/${m.id}/sondageOuvert`).set(true);
+      console.log(`Sondage envoyé à ${nb} appareil(s) pour ${m.titre}.`);
     }
-    await db.ref(`rappels/${m.id}`).set(Date.now());
+
+    // 2. Le rappel
+    if (estDu(info.dateRappel || plusJours(m.date, -2)) && !(await db.ref(`rappels/${m.id}`).get()).exists()) {
+      const rep = (await db.ref(`reponses/${m.id}`).get()).val() || {};
+      const cible = {};
+      Object.keys(joueurs).forEach((j) => { if (!rep[j] || rep[j].dispo === undefined) cible[j] = true; });
+      if (Object.keys(cible).length) {
+        const nb = await envoyer(`Rappel : ${m.amical ? 'match amical' : 'match'} ${quand}`,
+          `Tu n'as pas encore répondu pour ${m.titre}. ${m.amical ? 'Dispo ? (+1 possible)' : 'Dispo ? Tu restes manger ?'}`, cible);
+        console.log(`Rappel envoyé à ${nb} appareil(s) pour ${m.titre}.`);
+      }
+      await db.ref(`rappels/${m.id}`).set(Date.now());
+    }
   }
 }
 
 (async () => {
   try {
     await notificationsEnAttente();
-    await rappels();
+    await automatismes();
   } catch (e) {
     console.error(e);
     process.exitCode = 1;

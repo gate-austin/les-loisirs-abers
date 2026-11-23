@@ -39,6 +39,9 @@ const dateObj = (iso) => { const [a, m, j] = iso.split('-').map(Number); return 
 const dateLongue = (iso) => { const d = dateObj(iso); return `${JOURS[d.getDay()]} ${d.getDate()} ${MOIS[d.getMonth()]}`; };
 const aujourdhui = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const heureTxt = (h) => (h ? h.replace(':', ' h ') : '');
+const plusJours = (iso, n) => { const d = dateObj(iso); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const dateSondage = (m) => infoMatch(m.i).dateSondage || plusJours(m.date, -4);
+const dateRappel = (m) => infoMatch(m.i).dateRappel || plusJours(m.date, -2);
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function toast(msg) {
@@ -419,13 +422,18 @@ function zoneSondage(m) {
   const info = infoMatch(m.i);
   return `<form class="zone" data-form="match" data-m="${m.i}">
     <span class="etiquette">Olivier / Arnaud</span>
-    ${info.annule ? '' : `${info.sondageOuvert ? `<span class="ok">${ico('coche', 16)} Sondage lancé</span>` : `<button type="button" class="btn" data-action="ouvrir-sondage" data-m="${m.i}">${ico('cloche', 18)}Lancer le sondage (notifie tout le monde)</button>`}
+    ${info.annule ? '' : `${info.sondageOuvert
+      ? `<span class="ok">${ico('coche', 16)} Sondage envoyé</span>`
+      : `<span class="petit">Le sondage partira tout seul le <b>${dateLongue(dateSondage(m))} à 20 h</b>.</span>
+         <button type="button" class="btn sec" data-action="ouvrir-sondage" data-m="${m.i}">${ico('cloche', 18)}L'envoyer maintenant</button>`}
     <button type="button" class="btn sec" data-action="relancer" data-m="${m.i}">Relancer ceux qui n'ont pas répondu</button>`}
     <div class="ligne-champ"><label for="f-h">Heure du RDV</label><input id="f-h" type="time" name="heure" value="${esc(info.heure || (m.dom ? meta().rdvDefaut || '' : ''))}"></div>
     <div class="champ"><label for="f-l" style="font-weight:400">Lieu</label><input id="f-l" name="lieu" value="${esc(info.lieu || salleDe(m.recoit))}"></div>
     ${m.dom && !m.amical ? `<div class="ligne-champ"><label for="f-a">Adversaires qui restent manger</label><input id="f-a" name="adversaires" inputmode="numeric" value="${esc(info.adversairesRepas ?? '')}"></div>` : ''}
+    ${info.annule ? '' : `<div class="ligne-champ"><label for="f-ds">Envoi du sondage (à 20 h)</label><input id="f-ds" type="date" name="dateSondage" value="${esc(dateSondage(m))}" max="${esc(m.date)}" style="width:150px" ${info.sondageOuvert ? 'disabled' : ''}></div>
+    <div class="ligne-champ"><label for="f-dr">Rappel aux retardataires (à 20 h)</label><input id="f-dr" type="date" name="dateRappel" value="${esc(dateRappel(m))}" max="${esc(m.date)}" style="width:150px"></div>
+    <span class="petit">Par défaut : sondage 4 jours avant le match, rappel 2 jours avant (dimanche et mardi pour un match le jeudi). Change les dates pendant les vacances si besoin.</span>`}
     <button class="btn" type="submit">Enregistrer</button>
-    <span class="petit">Rappel automatique à 20 h, deux jours avant le match, pour ceux qui n'ont pas répondu.</span>
     ${m.amical ? (info.annule
       ? `<button type="button" class="btn sec" data-action="retablir-match" data-m="${m.i}">Rétablir le match (il a finalement lieu)</button>`
       : `<button type="button" class="btn danger" data-action="annuler-match" data-m="${m.i}">Annuler le match (pas assez de monde)</button>`) : ''}
@@ -476,8 +484,11 @@ function formAmical() {
     <div class="champ"><label for="am-a" style="font-weight:400">Équipe adverse</label><input id="am-a" name="adversaire" required list="am-liste" placeholder="Choisis ou tape un nom"><datalist id="am-liste">${equipes.map((e) => `<option value="${esc(e)}"></option>`).join('')}</datalist></div>
     <div class="champ"><label for="am-o" style="font-weight:400">Où se joue le match ?</label><select id="am-o" name="ou"><option value="dom">Chez nous</option><option value="ext">Chez l'adversaire</option></select></div>
     <div class="champ"><label for="am-l" style="font-weight:400">Salle et adresse (facultatif)</label><input id="am-l" name="lieu" placeholder="Vide = salle habituelle de l'équipe qui reçoit"></div>
+    <label class="case"><input type="checkbox" name="notifier" style="width:22px;height:22px;accent-color:var(--bleu)">Envoyer le sondage tout de suite</label>
+    <div class="ligne-champ"><label for="am-ds">Sinon, envoi du sondage le (à 20 h)</label><input id="am-ds" type="date" name="dateSondage" style="width:150px"></div>
+    <div class="ligne-champ"><label for="am-dr">Rappel aux retardataires le (à 20 h)</label><input id="am-dr" type="date" name="dateRappel" style="width:150px"></div>
+    <span class="petit">Dates vides = automatique : sondage 4 jours avant, rappel 2 jours avant.</span>
     <div class="grille2"><button type="button" class="btn neutre" data-action="annuler-amical">Annuler</button><button class="btn" type="submit">Ajouter</button></div>
-    <label class="case"><input type="checkbox" name="notifier" checked style="width:22px;height:22px;accent-color:var(--bleu)">Lancer le sondage tout de suite (notifie tout le monde)</label>
   </form>`;
 }
 function vueMatch(i) {
@@ -807,6 +818,9 @@ const formulaires = {
   async match(f) {
     const v = Object.fromEntries(new FormData(f));
     const maj = { heure: v.heure || null, lieu: (v.lieu || '').trim() || null };
+    const m = matchParId(f.dataset.m);
+    if (v.dateSondage !== undefined) maj.dateSondage = v.dateSondage && v.dateSondage !== plusJours(m.date, -4) ? v.dateSondage : null;
+    if (v.dateRappel !== undefined) maj.dateRappel = v.dateRappel && v.dateRappel !== plusJours(m.date, -2) ? v.dateRappel : null;
     if (v.adversaires !== undefined) maj.adversairesRepas = v.adversaires === '' ? null : Number(v.adversaires) || 0;
     await essai(() => update(ref(db, `matchs/${f.dataset.m}`), maj), 'Enregistré');
   },
@@ -852,7 +866,7 @@ const formulaires = {
     await essai(async () => {
       await update(ref(db), {
         [`amicaux/${id}`]: { date: v.date, adversaire, domicile, cree: Date.now(), par: S.moiId },
-        [`matchs/${id}`]: { heure: v.heure || null, lieu: (v.lieu || '').trim() || null, sondageOuvert: !!v.notifier },
+        [`matchs/${id}`]: { heure: v.heure || null, lieu: (v.lieu || '').trim() || null, sondageOuvert: !!v.notifier, dateSondage: v.dateSondage || null, dateRappel: v.dateRappel || null },
       });
       if (v.notifier) {
         const recoit = domicile ? nous() : adversaire, visiteur = domicile ? adversaire : nous();
@@ -860,7 +874,7 @@ const formulaires = {
       }
       S.ui.ajoutAmical = false;
       S.ui.phase = 'amical';
-    }, v.notifier ? 'Match amical ajouté, notification en route' : 'Match amical ajouté');
+    }, v.notifier ? 'Match amical ajouté, notification en route' : 'Match amical ajouté, le sondage partira tout seul');
   },
   async 'mon-code'(f) {
     const v = Object.fromEntries(new FormData(f));
