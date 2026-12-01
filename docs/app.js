@@ -6,6 +6,7 @@ import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gsta
 import { getDatabase, ref, onValue, get, set, update, remove, push, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 import { getMessaging, getToken, onMessage, isSupported } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js';
 import { FIREBASE_CONFIG, VAPID_KEY, SAISON_INITIALE } from './config.js';
+import { TUTO_IOS, TUTO_ANDROID, TUTO_DEPUIS_APPLI } from './tuto.js';
 
 const fb = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(fb);
@@ -193,9 +194,21 @@ function abonnerAdmin() {
 let messaging = null;
 const estIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
 const estInstallee = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const estAndroid = () => /android/i.test(navigator.userAgent);
+const estMobile = () => estIos() || estAndroid();
+// Lien ouvert dans le navigateur intégré d'une appli (WhatsApp, Facebook, Instagram…) : on ne peut pas installer depuis là.
+const dansUneAppli = () => /WhatsApp|FBAN|FBAV|Instagram|Messenger|Line\/|; wv\)/i.test(navigator.userAgent);
+const lireMemo = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const ecrireMemo = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* navigateur sans stockage */ } };
+const tutoMasque = () => Number(lireMemo('tutoMasqueJusqua') || 0) > Date.now();
+
+// Android / Chrome : le navigateur propose l'installation, on garde la proposition pour notre bouton.
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installation = e; rendre(); });
+window.addEventListener('appinstalled', () => { S.installation = null; toast("Appli installée 👍 Ouvre-la depuis son icône."); rendre(); });
 
 async function preparerNotifs() {
   try {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('firebase-messaging-sw.js').catch(() => {});
     if (!(await isSupported())) return;
     messaging = getMessaging(fb);
     onMessage(messaging, (p) => toast(`${p.notification?.title || 'Notification'} — ${p.notification?.body || ''}`));
@@ -210,7 +223,7 @@ async function enregistrerJeton(bavard) {
 }
 async function activerNotifs() {
   if (!messaging) {
-    if (estIos() && !estInstallee()) { location.hash = '#aide'; return; }
+    if (estIos() && !estInstallee()) { location.hash = '#installer'; return; }
     toast("Ce navigateur ne gère pas les notifications."); return;
   }
   const perm = await Notification.requestPermission();
@@ -241,7 +254,7 @@ function vue() {
   }
   if (!D('joueurs')[S.moiId] && S.data.joueurs) { return vueCodeEquipe(); }
   const [route, param] = (location.hash.slice(1) || 'accueil').split('/');
-  const pages = { accueil: vueAccueil, matchs: vueMatchs, match: () => vueMatch(param), journees: vueJournees, cagnotte: vueCagnotte, salles: vueSalles, admin: vueAdmin, aide: vueAide, compte: vueCompte };
+  const pages = { accueil: vueAccueil, matchs: vueMatchs, match: () => vueMatch(param), journees: vueJournees, cagnotte: vueCagnotte, salles: vueSalles, admin: vueAdmin, aide: vueTuto, installer: vueTuto, compte: vueCompte };
   return bandeau() + `<main class="contenu">${(pages[route] || vueAccueil)()}</main>` + onglets(route);
 }
 
@@ -277,7 +290,6 @@ function vueCodeEquipe() {
     <div class="champ"><label for="c-eq">Code équipe</label><input id="c-eq" name="equipe" required inputmode="numeric" autocomplete="off"><span class="petit">Donné par Olivier, demandé une seule fois.</span></div>
     ${S.ui.erreur ? `<div class="erreur">${esc(S.ui.erreur)}</div>` : ''}
     <button class="btn" type="submit">Continuer</button>
-    ${aideInstallation()}
   </form>`;
 }
 function vueChoixJoueur() {
@@ -291,23 +303,41 @@ function vueChoixJoueur() {
     <span class="petit" style="text-align:center">Ton téléphone s'en souviendra.</span>
   </form>`;
 }
-function aideInstallation() {
-  return `<div class="banniere info">${ico('cloche', 26)}<span style="font-size:13px;line-height:1.45">Pour recevoir les notifications sur iPhone : dans <b>Safari</b>, touche <b>Partager</b> puis <b>Sur l'écran d'accueil</b>, et ouvre l'appli depuis son icône. Sur Android, accepte « Installer l'appli ».</span></div>`;
-}
-function vueAide() {
-  return `<h1 class="page">Installer l'appli</h1>
-  <div class="carte"><div class="pad">
-    <span class="fort">Sur iPhone</span>
-    <span>1. Ouvre ce lien dans <b>Safari</b>.</span>
-    <span>2. Touche le bouton <b>Partager</b> (le carré avec une flèche vers le haut).</span>
-    <span>3. Choisis <b>Sur l'écran d'accueil</b>, puis <b>Ajouter</b>.</span>
-    <span>4. Ouvre l'appli depuis sa nouvelle icône, reconnecte-toi une fois, puis touche la cloche en haut pour activer les notifications.</span>
-  </div></div>
-  <div class="carte"><div class="pad">
-    <span class="fort">Sur Android</span>
-    <span>Dans Chrome, touche le menu <b>⋮</b> puis <b>Installer l'appli</b> (ou <b>Ajouter à l'écran d'accueil</b>), puis touche la cloche pour activer les notifications.</span>
-  </div></div>
-  <a class="btn sec" href="#accueil">Retour</a>`;
+function vueTuto() {
+  const os = S.ui.tutoOs || (estAndroid() ? 'android' : 'ios');
+  const pastille = (t) => `<span style="font-size:12px;font-weight:600;color:var(--bleu);background:#E8EBFA;padding:5px 10px;border-radius:999px">${t}</span>`;
+  let h = `<h1 class="page">Installer l'appli</h1>`;
+  if (estInstallee()) {
+    h += `<div class="banniere info">${ico('coche')}<span style="flex:1">L'appli est déjà installée sur ce téléphone 👍</span></div>`;
+    if (!S.notifsOk) h += `<button class="btn" data-action="notifs">${ico('cloche', 18)}Activer les notifications</button>`;
+    return h + `<a class="btn neutre" href="#accueil">Retour à l'accueil</a>`;
+  }
+  if (dansUneAppli() && !S.ui.ignorerAppli) {
+    h += `<section class="banniere" style="flex-direction:column;align-items:flex-start;gap:6px"><span class="fort" style="font-size:16px">Tu as ouvert le lien depuis WhatsApp</span>
+      <span style="font-size:13px;line-height:1.45">Depuis WhatsApp, on ne peut pas installer l'appli. Ouvre d'abord le lien dans ton navigateur habituel.</span></section>`;
+    h += TUTO_DEPUIS_APPLI;
+    h += `<button class="btn sec" data-action="copier-lien">Copier le lien de l'appli</button>
+      <span class="petit" style="text-align:center">Sinon, copie le lien et colle-le dans Safari ou Chrome.</span>
+      <button class="btn neutre" data-action="ignorer-appli">Je suis déjà dans Safari ou Chrome</button>`;
+    return h;
+  }
+  h += `<div style="display:flex;align-items:center;gap:8px">${pastille(os === 'android' ? 'Android' : 'iPhone')}
+    <button class="petit" data-action="tuto-os" data-v="${os === 'android' ? 'ios' : 'android'}" style="background:none;border:0;color:var(--bleu);text-decoration:underline;cursor:pointer;padding:6px">J'ai ${os === 'android' ? 'un iPhone' : 'un Android'}</button></div>
+    <span style="font-size:14px;line-height:1.45">Une fois installée, l'appli a son icône sur ton écran d'accueil et peut t'envoyer les sondages et les rappels. À faire une seule fois.</span>`;
+  if (os === 'android') {
+    if (S.installation) {
+      h += `<section class="carte" style="border:2px solid var(--bleu)"><div class="pad" style="align-items:center;text-align:center">
+        <img src="logo.png" alt="" style="width:72px;height:72px;border-radius:18px;border:1px solid var(--trait);padding:4px">
+        <span class="fort" style="font-size:16px">Un seul bouton à toucher</span>
+        <button class="btn" style="width:100%" data-action="installer">Installer l'appli</button>
+        <span class="petit">Ton téléphone te demande de confirmer : touche « Installer ».</span></div></section>
+        <span class="titre-section">Si ça ne marche pas</span>`;
+    }
+    h += TUTO_ANDROID;
+  } else {
+    h += TUTO_IOS;
+  }
+  return h + `<a class="btn neutre" href="#accueil">Retour à l'accueil</a>`;
 }
 
 // ----- Accueil -----
@@ -315,7 +345,13 @@ function vueAccueil() {
   let h = '';
   const c = collecteActive();
   if (c && !aRecu(c.id, S.moiId)) h += `<a class="banniere" href="#cagnotte" style="text-decoration:none">${ico('cagnotte')}<span style="flex:1">Cagnotte : ${esc(c.libelle)} de <b>${esc(c.montant)} €</b> à donner à Aline</span><span class="fort">Voir</span></a>`;
-  if (!S.notifsOk) h += `<button class="banniere info" data-action="notifs" style="text-align:left;cursor:pointer">${ico('cloche')}<span style="flex:1">Active les notifications pour être prévenu des sondages et des rappels.</span><span class="fort" style="color:var(--bleu)">Activer</span></button>`;
+  if (estMobile() && !estInstallee()) {
+    if (!tutoMasque()) h += `<section class="banniere info" style="padding:10px 8px 10px 12px">
+      <span style="width:40px;height:40px;border-radius:10px;background:var(--bleu);color:#FFFFFF;display:flex;align-items:center;justify-content:center;flex-shrink:0"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10M8 10l4 4 4-4"/><path d="M5 19h14"/></svg></span>
+      <span style="flex:1;display:flex;flex-direction:column;gap:2px"><span class="fort">Installe l'appli sur ton téléphone</span><span class="petit" style="font-size:12px">Pour recevoir les sondages et les rappels</span></span>
+      <a class="btn petit-btn" href="#installer" style="white-space:nowrap">Voir comment</a>
+      <button data-action="masquer-tuto" aria-label="Plus tard" style="width:32px;height:40px;border:0;background:none;color:var(--gris);cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></section>`;
+  } else if (!S.notifsOk) h += `<button class="banniere info" data-action="notifs" style="text-align:left;cursor:pointer">${ico('cloche')}<span style="flex:1">Active les notifications pour être prévenu des sondages et des rappels.</span><span class="fort" style="color:var(--bleu)">Activer</span></button>`;
   const m = prochainMatch();
   if (!m) h += `<div class="carte"><div class="pad"><span class="fort">Plus de match prévu cette saison.</span><span class="petit">Bonne fin de saison !</span></div></div>`;
   else {
@@ -338,7 +374,7 @@ function vueCompte() {
     <span class="petit">Ce téléphone reste connecté. Sur un autre appareil, il faudra retaper le nouveau code.</span>
     <button class="btn" type="submit">Enregistrer mon nouveau code</button>
   </div></form>
-  ${aideInstallation()}
+  <a class="btn sec" href="#installer">Comment installer l'appli sur mon téléphone</a>
   <button class="btn neutre" data-action="deconnexion">Déconnecter ce téléphone</button>`;
 }
 
@@ -671,6 +707,20 @@ async function lirePlanningPdf(fichier) {
 // ---------------------------------------------------------------------
 const actions = {
   notifs: () => activerNotifs(),
+  'masquer-tuto': () => { ecrireMemo('tutoMasqueJusqua', String(Date.now() + 7 * 24 * 3600 * 1000)); rendre(); },
+  'tuto-os': (d) => { S.ui.tutoOs = d.v; rendre(); },
+  'ignorer-appli': () => { S.ui.ignorerAppli = true; rendre(); },
+  installer: async () => {
+    if (!S.installation) return;
+    S.installation.prompt();
+    try { await S.installation.userChoice; } catch (e) { /* rien */ }
+    S.installation = null; rendre();
+  },
+  'copier-lien': async () => {
+    const lien = location.origin + location.pathname;
+    try { await navigator.clipboard.writeText(lien); toast('Lien copié : colle-le dans Safari ou Chrome'); }
+    catch (e) { prompt('Copie ce lien :', lien); }
+  },
   repondre: (d) => essai(() => update(ref(db, `reponses/${d.m}/${S.moiId}`), d.v === '1' ? { dispo: true } : { dispo: false, plus: null })),
   plus: (d) => {
     const r = reponses(d.m)[S.moiId] || {};
